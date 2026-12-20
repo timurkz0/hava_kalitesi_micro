@@ -5,7 +5,7 @@ Introduction to Microcomputers - 2026-27 Güz Dönem Projesi
 PIC16F877A  <--USART 9600 baud, 8N1-->  USB-UART modülü  <--USB-->  PC
 
 Kurulum : pip install pyserial matplotlib      (tkinter Python ile birlikte gelir)
-Çalıştır: weather_qu_inter.py
+Çalıştır: python hava_kalitesi_arayuz.py
 
 Donanım yokken port listesinden "SİMÜLASYON" seçilirse arayüz,
 PIC gibi davranan SahtePIC sınıfıyla çalışır.
@@ -86,6 +86,7 @@ def telemetri_coz(paket):
         "susturuldu": bool(durum & 0x08),         # bit3
         "mod_butonu": bool(durum & 0x10),         # bit4 (1 = basılı)
         "sustur_butonu": bool(durum & 0x20),      # bit5 (1 = basılı)
+        "sensor_hata": bool(durum & 0x40),        # bit6 (1 = LM75 cevap vermiyor)
     }
 
 
@@ -216,6 +217,9 @@ class Arayuz:
         self.son_paket_zamani = 0.0
         self.baglanti_zamani = 0.0
         self.susturuldu = False
+        self.sensor_hata_bildirildi = False
+        self.mod_komut_zamani = 0.0      # son mod komutunun gönderildiği an
+        self.beklenen_mod = None         # PIC'ten beklenen mod (komut sonrası)
         self.uyari_esik = VARSAYILAN_UYARI
         self.tehlike_esik = VARSAYILAN_TEHLIKE
 
@@ -424,8 +428,9 @@ class Arayuz:
         manuel = aktif and self.mod_degiskeni.get() == 1
         self.fan_kaydirici.config(state="normal" if manuel else "disabled")
 
-
+    # ----------------------------------------------------------------
     # 4.3 Ana döngü: 50 ms'de bir porttan oku, paketleri çöz
+    # ----------------------------------------------------------------
     def dongu(self):
         if self.port is not None:
             try:
@@ -488,7 +493,18 @@ class Arayuz:
         ad, renk = SEVIYELER[v["seviye"]]
         self.seviye_etiketi.config(text=ad, bg=renk)
         self.degerler["gaz"].config(text=str(v["gaz"]))
-        self.degerler["sicaklik"].config(text=f"{v['sicaklik']} °C")
+        if v["sensor_hata"]:
+            # PIC sensörden okuyamıyor: eski/sahte değeri gösterme
+            self.degerler["sicaklik"].config(text="Sensör yok!", foreground="#d62828")
+            if not self.sensor_hata_bildirildi:
+                self.log("UYARI: Sıcaklık sensörü (LM75) cevap vermiyor! "
+                         "SDA/SCL kablolarını, pull-up'ları ve beslemeyi kontrol edin.")
+                self.sensor_hata_bildirildi = True
+        else:
+            self.degerler["sicaklik"].config(text=f"{v['sicaklik']} °C", foreground="")
+            if self.sensor_hata_bildirildi:
+                self.log("Sıcaklık sensörü tekrar cevap veriyor.")
+                self.sensor_hata_bildirildi = False
         self.degerler["fan"].config(text=f"% {v['fan']}")
         self.degerler["mod"].config(text="Manuel" if v["manuel"] else "Otomatik")
 
@@ -501,12 +517,19 @@ class Arayuz:
         self.isik("RB0\nMod", v["mod_butonu"])
         self.isik("RB1\nSustur", v["sustur_butonu"])
 
-        # Mod fiziksel butonla da değişebilir: ekrandaki seçimi PIC'e uydur
-        if self.mod_degiskeni.get() != int(v["manuel"]):
-            self.mod_degiskeni.set(int(v["manuel"]))
-            self.kontrolleri_ayarla(True)
+        # Mod fiziksel butonla da değişebilir: ekrandaki seçimi PIC'e uydur.
+        # Ama mod komutu yeni gönderildiyse PIC'e 1.5 s süre tanı; komuttan
+        # önce yola çıkmış eski paketler seçimi geri çevirmesin.
+        if time.time() - self.mod_komut_zamani > 1.5:
+            if self.beklenen_mod is not None and int(v["manuel"]) != self.beklenen_mod:
+                self.log("UYARI: PIC mod komutunu uygulamadı! "
+                         "Komut PIC'e ulaşmıyor olabilir (RX kablosu / USART alımı).")
+            self.beklenen_mod = None
+            if self.mod_degiskeni.get() != int(v["manuel"]):
+                self.mod_degiskeni.set(int(v["manuel"]))
+                self.kontrolleri_ayarla(True)
         # Otomatik modda kaydırıcı PIC'in seçtiği hızı göstersin
-        if not v["manuel"]:
+        if self.mod_degiskeni.get() == 0 and not v["manuel"]:
             self.fan_degiskeni.set(v["fan"])
 
         self.sustur_butonu.config(text="🔔 Alarmı Aç" if v["susturuldu"]
@@ -515,7 +538,8 @@ class Arayuz:
         # Grafik
         self.zamanlar.append(time.time() - self.baglanti_zamani)
         self.gaz_verisi.append(v["gaz"])
-        self.sicaklik_verisi.append(v["sicaklik"])
+        # Sensör yokken grafiğe boşluk (NaN) koy, sahte 0 çizilmesin
+        self.sicaklik_verisi.append(float("nan") if v["sensor_hata"] else v["sicaklik"])
         self.grafigi_ciz()
 
     def isik(self, ad, acik):
@@ -528,8 +552,9 @@ class Arayuz:
         self.sicaklik_cizgisi.set_data(x, list(self.sicaklik_verisi))
         sol = max(0, x[-1] - 60)
         self.gaz_ekseni.set_xlim(sol, sol + 60)
-        t_min, t_max = min(self.sicaklik_verisi), max(self.sicaklik_verisi)
-        self.sicaklik_ekseni.set_ylim(t_min - 2, t_max + 2)
+        gecerli = [t for t in self.sicaklik_verisi if not math.isnan(t)]
+        if gecerli:
+            self.sicaklik_ekseni.set_ylim(min(gecerli) - 2, max(gecerli) + 2)
         self.tuval.draw_idle()
 
     # ----------------------------------------------------------------
@@ -548,6 +573,8 @@ class Arayuz:
 
     def mod_gonder(self):
         manuel = self.mod_degiskeni.get()
+        self.mod_komut_zamani = time.time()
+        self.beklenen_mod = manuel
         self.komut_gonder(CMD_MOD, manuel, "Mod: " + ("Manuel" if manuel else "Otomatik"))
         self.kontrolleri_ayarla(True)
 
@@ -567,7 +594,6 @@ class Arayuz:
             messagebox.showerror("Geçersiz değer",
                                  "Şart: 0 ≤ uyarı eşiği < tehlike eşiği ≤ 1020")
             return
-
         # 10-bit eşik 1 byte'a sığmaz: 4'e bölüp gönderiyoruz, PIC 4 ile çarpıyor
         self.komut_gonder(CMD_UYARI_ESIK, uyari // 4, f"Uyarı eşiği: {uyari // 4 * 4}")
         self.komut_gonder(CMD_TEHLIKE_ESIK, tehlike // 4, f"Tehlike eşiği: {tehlike // 4 * 4}")
@@ -582,7 +608,9 @@ class Arayuz:
         yeni = 0 if self.susturuldu else 1
         self.komut_gonder(CMD_SUSTUR, yeni, "Alarm susturuldu" if yeni else "Alarm açıldı")
 
+    # ----------------------------------------------------------------
     # 4.6 Yardımcılar
+    # ----------------------------------------------------------------
     def log(self, mesaj):
         self.kayit.config(state="normal")
         self.kayit.insert("end", time.strftime("%H:%M:%S  ") + mesaj + "\n")

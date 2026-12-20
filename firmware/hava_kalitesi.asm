@@ -753,7 +753,8 @@ KMT_BITTI:
 ; ---------------------------------------------------------------------
 ;  TELEMETRI_HAZIRLA: [AA][GAZ_H][GAZ_L][SICAKLIK][FAN][DURUM][CHK]
 ;  DURUM: bit0 mod, bit2-1 seviye, bit3 susturuldu,
-;         bit4 mod butonu basılı, bit5 susturma butonu basılı
+;         bit4 mod butonu basılı, bit5 susturma butonu basılı,
+;         bit6 sıcaklık sensörü cevap vermiyor (I2C hatası)
 ;  CHK  : byte1 ^ byte2 ^ byte3 ^ byte4 ^ byte5
 ; ---------------------------------------------------------------------
 TELEMETRI_HAZIRLA:
@@ -769,6 +770,8 @@ TELEMETRI_HAZIRLA:
         bsf     DURUM_BYTE, 4
         btfsc   BUTON_SIMDI, 1
         bsf     DURUM_BYTE, 5
+        btfsc   SISTEM, I2C_HATA    ; Sıcaklık sensörü cevap vermiyorsa
+        bsf     DURUM_BYTE, 6       ; PC'ye bildir (bit6 = 1)
 
         ; Paketi tampona yaz, checksum'ı aynı anda hesapla
         movlw   TELEMETRI_BASLIK
