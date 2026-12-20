@@ -14,15 +14,14 @@ PIC16F877A tabanlı, PC'den kontrol edilen hava kalitesi izleme ve havalandırma
 
 ```
 hava_kalitesi_micro/
-├── firmware/                  PIC16F877A Assembly kodu
-│   ├── hava_kalitesi.asm      Kaynak (pic-as)
-│   └── hava_kalitesi.hex      Derlenmiş, karta yüklenecek dosya
 ├── interface/                 Python PC arayüzü
 │   ├── weather_qu_inter.py
 │   └── requirements.txt
 ├── .gitignore
 └── README.md
 ```
+
+Assembly (MPLAB X) projesi eklendiğinde ayrı bir klasöre konacak.
 
 ---
 
@@ -67,7 +66,8 @@ Paketler **binary ve sabit uzunluktadır**. Checksum, başlık hariç veri byte'
 | 3 | Alarm susturuldu mu (1 = susturuldu) |
 | 4 | Mod butonu (RB0): **1 = basılı** |
 | 5 | Susturma butonu (RB1): **1 = basılı** |
-| 7–6 | Kullanılmıyor (0) |
+| 6 | Sıcaklık sensörü cevap vermiyor (I2C hatası): **1 = hata**. Arayüz bu durumda sıcaklık yerine "Sensör yok!" gösterir |
+| 7 | Kullanılmıyor (0) |
 
 ### PC → PIC: Komut (4 byte)
 
