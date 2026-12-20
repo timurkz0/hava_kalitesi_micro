@@ -14,14 +14,15 @@ PIC16F877A tabanlı, PC'den kontrol edilen hava kalitesi izleme ve havalandırma
 
 ```
 hava_kalitesi_micro/
+├── firmware/                  PIC16F877A Assembly kodu
+│   ├── hava_kalitesi.asm      Kaynak (pic-as)
+│   └── hava_kalitesi.hex      Derlenmiş, karta yüklenecek dosya
 ├── interface/                 Python PC arayüzü
 │   ├── weather_qu_inter.py
 │   └── requirements.txt
 ├── .gitignore
 └── README.md
 ```
-
-Assembly (MPLAB X) projesi eklendiğinde ayrı bir klasöre konacak.
 
 ---
 
